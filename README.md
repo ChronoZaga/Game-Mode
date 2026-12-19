@@ -19,7 +19,7 @@ When the "Game Mode" button is pushed it...
 
 -Closes any program user listed in the INI file
 
--Plays a sound to verify speakers/headphones are working
+-Plays a sound after a set amount of time to verify speakers/headphones are working
 ___________________________________________________________________________________________________________________
 
 When the "Desktop Mode" button is pushed it...
