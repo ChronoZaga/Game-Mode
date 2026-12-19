@@ -313,7 +313,7 @@ namespace Game_Mode
             {
                 // Define default INI content with steps ordered by execution
                 string iniContent = @";Created by ChronoZaga
-;https://github.com/ChronoZaga/Game-Mode/releases
+;https://github.com/ChronoZaga/Game-Mode
 
 [GameMode]
 SetButtonColors=1
@@ -322,7 +322,8 @@ SetPowerPlan=1
 SetDigitalVibrance=1
 AdjustVolume=1
 ToggleHDR=1
-PlaySound=1
+;PlaySound = seconds to wait before playing the sound (0 = no sound)
+PlaySound=6
 
 [DesktopMode]
 SetButtonColors=1
@@ -334,14 +335,17 @@ ToggleHDR=1
 [GameModeLaunchAlso]
 C:\Program Files\Cheat Happens Aurora\Aurora.exe
 C:\Program Files\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe
-C:\Windows\System32\taskmgr.exe
-C:\Program Files\Mozilla Firefox\firefox.exe
-C:\Program Files\Tools\Black Window.exe
+;C:\Windows\System32\taskmgr.exe
+;C:\Program Files\Mozilla Firefox\firefox.exe
+;C:\Program Files\Tools\Black Window.exe
+;C:\Program Files\Intel\PresentMon\PresentMonApplication\PresentMon.exe
+;C:\Program Files\TOOLS\NCP.bat
 
 [DesktopModeLaunchAlso]
 C:\Program Files\Tools\EZWinGet.exe
 C:\Program Files\KeePass Password Safe 2\KeePass.exe
 C:\Program Files\Microsoft OneDrive\OneDrive.vbs
+;C:\Program Files\TOOLS\NCP.bat
 
 [GameModeKillAlso]
 olk
@@ -357,9 +361,10 @@ C:\Program Files\Cheat Happens Aurora\Aurora.exe
 C:\Program Files\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe
 taskmgr
 Black Window
+PresentMon
 
 [VibranceSettings]
-GameVibe=12
+GameVibe=6
 DeskVibe=0
 
 [GameSelectorFolders]
@@ -582,6 +587,10 @@ Steam Support Center
 
                 // Derive process name without extension for Process.GetProcessesByName
                 string procName = Path.GetFileNameWithoutExtension(imageName);
+
+                // taskkill /IM needs the full image name, so add .exe when the entry has no extension
+                if (string.IsNullOrEmpty(Path.GetExtension(imageName)))
+                    imageName += ".exe";
 
                 try
                 {
@@ -809,11 +818,35 @@ Steam Support Center
             return baseName;
         }
 
-        private void PlayGameModeSoundAsync()
+        // Default wait before the Game Mode sound, used when PlaySound is missing or unreadable
+        private const double DefaultSoundDelaySeconds = 3.5;
+
+        // Read PlaySound as the number of seconds to wait before playing the sound; 0 (or false) = no sound
+        private double GetSoundDelaySeconds(Dictionary<string, string> section)
         {
+            string value;
+            if (!section.TryGetValue("PlaySound", out value))
+                return DefaultSoundDelaySeconds;
+
+            double seconds;
+            if (double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds))
+                return seconds > 0 ? seconds : 0;
+
+            bool enabled;
+            if (bool.TryParse(value.Trim(), out enabled) && !enabled)
+                return 0;
+
+            return DefaultSoundDelaySeconds;
+        }
+
+        private void PlayGameModeSoundAsync(double delaySeconds)
+        {
+            // Cap the wait so a huge INI value can't overflow Thread.Sleep
+            int delayMs = (int)Math.Min(delaySeconds * 1000, int.MaxValue);
+
             Task.Run(() =>
             {
-                System.Threading.Thread.Sleep(3500);
+                System.Threading.Thread.Sleep(delayMs);
 
                 // Play the embedded wav straight from the resource stream (runs on this background thread)
                 using (Stream resourceStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Game_Mode.gamemode.wav"))
@@ -905,10 +938,11 @@ Steam Support Center
                 }
             }
 
-            // Play embedded gamemode.wav after 3.5-second delay without blocking the UI thread
-            if (IsEnabled(gameModeSettings, "PlaySound"))
+            // Play embedded gamemode.wav after the PlaySound delay (in seconds) without blocking the UI thread; 0 = no sound
+            double soundDelay = GetSoundDelaySeconds(gameModeSettings);
+            if (soundDelay > 0)
             {
-                PlayGameModeSoundAsync();
+                PlayGameModeSoundAsync(soundDelay);
             }
         }
 
@@ -1243,37 +1277,42 @@ Steam Support Center
                     return null;
                 }
 
-                using (var icon = System.Drawing.Icon.FromHandle(hIcon[0]))
+                try
                 {
-                    // Get the icon's bitmap
-                    using (var originalBitmap = icon.ToBitmap())
+                    using (var icon = System.Drawing.Icon.FromHandle(hIcon[0]))
                     {
-                        // Calculate scaling to fit within target dimensions while preserving aspect ratio
-                        float aspectRatio = (float)originalBitmap.Width / originalBitmap.Height;
-                        int newWidth, newHeight;
-                        if (aspectRatio > (float)targetWidth / targetHeight)
+                        // Get the icon's bitmap
+                        using (var originalBitmap = icon.ToBitmap())
                         {
-                            newWidth = targetWidth;
-                            newHeight = (int)(targetWidth / aspectRatio);
-                        }
-                        else
-                        {
-                            newHeight = targetHeight;
-                            newWidth = (int)(targetHeight * aspectRatio);
-                        }
+                            // Calculate scaling to fit within target dimensions while preserving aspect ratio
+                            float aspectRatio = (float)originalBitmap.Width / originalBitmap.Height;
+                            int newWidth, newHeight;
+                            if (aspectRatio > (float)targetWidth / targetHeight)
+                            {
+                                newWidth = targetWidth;
+                                newHeight = (int)(targetWidth / aspectRatio);
+                            }
+                            else
+                            {
+                                newHeight = targetHeight;
+                                newWidth = (int)(targetHeight * aspectRatio);
+                            }
 
-                        // Create a new bitmap with the scaled size
-                        var scaledBitmap = new System.Drawing.Bitmap(newWidth, newHeight);
-                        using (var graphics = System.Drawing.Graphics.FromImage(scaledBitmap))
-                        {
-                            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                            graphics.DrawImage(originalBitmap, 0, 0, newWidth, newHeight);
+                            // Create a new bitmap with the scaled size
+                            var scaledBitmap = new System.Drawing.Bitmap(newWidth, newHeight);
+                            using (var graphics = System.Drawing.Graphics.FromImage(scaledBitmap))
+                            {
+                                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                                graphics.DrawImage(originalBitmap, 0, 0, newWidth, newHeight);
+                            }
+                            return scaledBitmap;
                         }
-
-                        // Destroy the icon handle to prevent resource leaks
-                        DestroyIcon(hIcon[0]);
-                        return scaledBitmap;
                     }
+                }
+                finally
+                {
+                    // Always destroy the icon handle to prevent resource leaks, even if drawing fails
+                    DestroyIcon(hIcon[0]);
                 }
             }
             catch (Exception ex)

@@ -2,7 +2,7 @@
 setlocal
 
 rem ===== Version number for GameMode.exe (edit this) =====
-set "VERSION=2.0.0.0"
+set "VERSION=2.1.0.0"
 rem =======================================================
 
 rem == EXE + Game Mode button icon, from Windows (Xbox) ===
@@ -79,6 +79,21 @@ if errorlevel 1 (
     goto :fail
 )
 
+rem Create GameMode.ini if it doesn't exist, using the exact default text from GameMode.cs
+rem (an existing INI is left alone so your settings are kept - delete it to regenerate)
+set "INI_FILE=%~dp0GameMode.ini"
+set "CS_FILE=%~dp0GameMode.cs"
+if exist "%INI_FILE%" (
+    echo GameMode.ini already exists - left unchanged.
+) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText('%~f0') -split '(?m)^:INI_SCRIPT\r?\n',2; $s=$s[1] -split '(?m)^:ICON_SCRIPT',2; iex $s[0]"
+    if errorlevel 1 (
+        echo Could not create GameMode.ini.
+        goto :fail
+    )
+    echo Created GameMode.ini
+)
+
 echo Done: GameMode.exe v%VERSION% (x64)
 pause
 exit /b 0
@@ -88,8 +103,16 @@ echo Build failed.
 pause
 exit /b 1
 
-rem PowerShell below: copies each icon group from its DLL into a temp .ico file
+rem PowerShell below: writes GameMode.ini from the default INI text in GameMode.cs,
+rem the same way the exe does (File.WriteAllText: UTF-8, no BOM, same line endings)
+:INI_SCRIPT
+$ErrorActionPreference = 'Stop'
+$cs = [IO.File]::ReadAllText($env:CS_FILE)
+$m = [regex]::Match($cs, 'string iniContent = @"((?:[^"]|"")*)";')
+if (-not $m.Success) { throw 'Default INI text not found in GameMode.cs' }
+[IO.File]::WriteAllText($env:INI_FILE, $m.Groups[1].Value.Replace('""', '"'))
 :ICON_SCRIPT
+# PowerShell below: copies each icon group from its DLL into a temp .ico file
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
