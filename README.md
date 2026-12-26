@@ -1,37 +1,48 @@
 # Game Mode
 
-A GUI to quickly switch my pc into "Game Mode" before playing a game, and back into "Desktop Mode" after I'm done.  Use the included INI file to change settings.
-___________________________________________________________________________________________________________________
+A small Windows app that switches my PC into "Game Mode" before playing a game, and back into "Desktop Mode" when I'm done.
 
-When the "Game Mode" button is pushed it...
+This started as a script and predates Microsoft's "Game Mode" option in Windows. I'm not changing the name.
 
--Launches a custom Game Launcher (which will launch any game listed in the Steam, Games, or Call of Duty Start Menu folders)
+## What it does
 
--Sets high performance power plan
+| | Game Mode | Desktop Mode |
+|---|---|---|
+| Programs | Closes and launches the ones you list | Closes and launches the ones you list |
+| Game launcher | Opens | - |
+| Power plan | High performance | Balanced |
+| Nvidia digital vibrance | About 60% | 50% (Nvidia's default) |
+| Volume | 100% | 0% |
+| HDR | On | Off |
+| Sound | Plays after a short delay, to verify speakers/headphones are working | - |
 
--Sets Nvidia digital vibrance to 60%
+The game launcher lists the shortcuts found in the Steam, Games, and Call of Duty Start Menu folders. Pick one and click OK to start it.
 
--Turns the sound volume up to 100% (with "volume up" virtual keyboard button presses)
+The main window also has a small button to toggle HDR by itself, and one to open the settings.
 
--Toggles HDR On (with "win+alt+B" virtual keyboard button presses)
+## Settings
 
--Launches any program user listed in the INI file
+Settings are in `GameMode.ini`, next to `GameMode.exe`. It's created with my defaults if it doesn't exist, so change the program lists to suit your PC. Changes apply the next time you click a mode button.
 
--Closes any program user listed in the INI file
+| Section | What goes in it |
+|---|---|
+| `[GameMode]`, `[DesktopMode]` | Turn each step on (`1`) or off (`0`). `PlaySound` is the delay in seconds, or `0` for no sound. |
+| `[GameModeLaunchAlso]`, `[DesktopModeLaunchAlso]` | Programs to launch, one full path per line. Any that don't exist are skipped. |
+| `[GameModeKillAlso]`, `[DesktopModeKillAlso]` | Programs to close, one process name or path per line. |
+| `[VibranceSettings]` | Digital vibrance for each mode, from `0` (50%) to `63` (100%). |
+| `[GameSelectorFolders]` | Start Menu folders the game launcher looks in. |
+| `[GameSelectorExclusions]` | Shortcut names to leave out of the game launcher. |
 
--Plays a sound after a set amount of time to verify speakers/headphones are working
-___________________________________________________________________________________________________________________
+Lines starting with `;` are ignored.
 
-When the "Desktop Mode" button is pushed it...
+Programs are force closed, so save your work before switching modes.
 
--Sets balanced power plan
+## Requirements
 
--Sets Nvidia digital vibrance back to the default of 50%
+- 64-bit Windows with .NET Framework 4.7.2 or later
+- An Nvidia graphics card for digital vibrance (skipped without one)
+- An HDR display for HDR
 
--Turns the sound volume down to 0%/Muted (with "volume down" virtual keyboard button presses)
+## Building
 
--Toggles HDR Off (with "win+alt+B" virtual keyboard button presses)
-
--Launches any program user listed in the INI file
-
--Closes any program user listed in the INI file
+Keep `GameMode.cs`, `gamemode.wav`, and `GameMode-Build.bat` in the same folder and run `GameMode-Build.bat`. It uses the C# compiler built into Windows, so there's nothing to install.

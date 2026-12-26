@@ -47,7 +47,6 @@ namespace Game_Mode
 
     public class Form1 : Form
     {
-        // Import keybd_event from user32.dll
         [DllImport("user32.dll")]
         private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, uint dwExtraInfo);
 
@@ -61,7 +60,6 @@ namespace Game_Mode
         // Hide titlebar icon only
         private const int WS_EX_DLGMODALFRAME = 0x00000001;
 
-        // NVAPI P/Invoke declarations
         [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl, PreserveSig = true)]
         private static extern IntPtr nvapi_QueryInterface(uint offset);
 
@@ -108,7 +106,7 @@ namespace Game_Mode
         private const byte VK_VOLUME_DOWN = 0xAE;
         private const byte VK_LWIN = 0x5B; // Left Windows key
         private const byte VK_MENU = 0x12; // Alt key
-        private const byte VK_B = 0x42;    // B key
+        private const byte VK_B = 0x42;
         private const uint KEYEVENTF_KEYUP = 0x0002;
 
         private readonly string iniPath;
@@ -143,23 +141,17 @@ namespace Game_Mode
         {
             InitializeComponent();
 
-            // Make titlebar text match the titlebar color
             ApplyTitleBarTextColor();
             SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
 
-            // Set the form icon to the gamepad icon from joy.cpl
             this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(@"C:\Windows\System32\joy.cpl");
 
-            // Initialize INI file path (same directory as executable)
             iniPath = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "GameMode.ini");
 
-            // Create INI file if it doesn't exist
             CreateIniFileIfNotExists();
 
-            // Initialize NVAPI
             InitializeNVAPI();
 
-            // Register form closed event for cleanup
             this.FormClosed += Form1_FormClosed;
         }
 
@@ -218,17 +210,15 @@ namespace Game_Mode
                 if (nvapiHandle == IntPtr.Zero)
                     return; // No NVIDIA driver installed
 
-                // Get NVAPI function pointers
-                NvAPI_Initialize = nvapi_QueryInterface(0x0150E828); // NvAPI_Initialize
-                NvAPI_EnumNvidiaDisplayHandle = nvapi_QueryInterface(0x9ABDD40D); // NvAPI_EnumNvidiaDisplayHandle
-                NvAPI_SetDVCLevel = nvapi_QueryInterface(0x172409B4); // NvAPI_SetDVCLevel
-                NvAPI_GetDVCInfo = nvapi_QueryInterface(0x4085DE45); // NvAPI_GetDVCInfo
+                NvAPI_Initialize = nvapi_QueryInterface(0x0150E828);
+                NvAPI_EnumNvidiaDisplayHandle = nvapi_QueryInterface(0x9ABDD40D);
+                NvAPI_SetDVCLevel = nvapi_QueryInterface(0x172409B4);
+                NvAPI_GetDVCInfo = nvapi_QueryInterface(0x4085DE45);
 
                 if (NvAPI_Initialize == IntPtr.Zero || NvAPI_EnumNvidiaDisplayHandle == IntPtr.Zero ||
                     NvAPI_SetDVCLevel == IntPtr.Zero || NvAPI_GetDVCInfo == IntPtr.Zero)
                     return;
 
-                // Initialize NVAPI
                 var initializeDelegate = Marshal.GetDelegateForFunctionPointer<NvAPI_InitializeDelegate>(NvAPI_Initialize);
                 int status = initializeDelegate();
                 if (status == 0) // NVAPI_OK
@@ -261,17 +251,14 @@ namespace Game_Mode
                 return;
             }
 
-            // Parse argument (same as DVChange: 0-63)
             uint dvcValue;
             if (!uint.TryParse(argument, out dvcValue))
             {
                 return;
             }
 
-            // Clamp value to 0-63, as per DVChange
             if (dvcValue > 63) dvcValue = 63;
 
-            // Enumerate displays
             var enumDisplayDelegate = Marshal.GetDelegateForFunctionPointer<NvAPI_EnumNvidiaDisplayHandleDelegate>(NvAPI_EnumNvidiaDisplayHandle);
             var setDVCDelegate = Marshal.GetDelegateForFunctionPointer<NvAPI_SetDVCLevelDelegate>(NvAPI_SetDVCLevel);
             var getDVCDelegate = Marshal.GetDelegateForFunctionPointer<NvAPI_GetDVCInfoDelegate>(NvAPI_GetDVCInfo);
@@ -292,14 +279,11 @@ namespace Game_Mode
                 return;
             }
 
-            // Set and verify Digital Vibrance for each display
             NV_DISPLAY_DVC_INFO dvcInfo = new NV_DISPLAY_DVC_INFO { version = NV_DISPLAY_DVC_INFO_VER };
             for (uint i = 0; i < displayCount; i++)
             {
-                // Set DVC level
                 setDVCDelegate(displayHandles[i], 0, dvcValue);
 
-                // Verify DVC level
                 getDVCDelegate(displayHandles[i], 0, ref dvcInfo);
             }
         }
@@ -311,7 +295,6 @@ namespace Game_Mode
 
             try
             {
-                // Define default INI content with steps ordered by execution
                 string iniContent = @";Created by ChronoZaga
 ;https://github.com/ChronoZaga/Game-Mode
 
@@ -322,8 +305,7 @@ SetPowerPlan=1
 SetDigitalVibrance=1
 AdjustVolume=1
 ToggleHDR=1
-;PlaySound = seconds to wait before playing the sound (0 = no sound)
-PlaySound=6
+PlaySound=3.5
 
 [DesktopMode]
 SetButtonColors=1
@@ -340,6 +322,7 @@ C:\Program Files\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe
 ;C:\Program Files\Tools\Black Window.exe
 ;C:\Program Files\Intel\PresentMon\PresentMonApplication\PresentMon.exe
 ;C:\Program Files\TOOLS\NCP.bat
+C:\Program Files\Corsair\Corsair iCUE5 Software\iCUE.exe
 
 [DesktopModeLaunchAlso]
 C:\Program Files\Tools\EZWinGet.exe
@@ -362,9 +345,10 @@ C:\Program Files\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe
 taskmgr
 Black Window
 PresentMon
+iCUE
 
 [VibranceSettings]
-GameVibe=6
+GameVibe=12
 DeskVibe=0
 
 [GameSelectorFolders]
@@ -380,7 +364,6 @@ Steam Support Center
 
                 File.WriteAllText(iniPath, iniContent);
 
-                // Verify the file was created
                 if (!File.Exists(iniPath))
                 {
                     MessageBox.Show("Failed to create INI file at " + iniPath + ". The application will now close. Try running as Admin once.","Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -462,21 +445,18 @@ Steam Support Center
                 }
             }
 
-            // Store launchAlsoSettings in settings for simplicity
             settings["GameModeLaunchAlso"] = launchAlsoSettings.ContainsKey("GameModeLaunchAlso")
                 ? ToListDictionary(launchAlsoSettings["GameModeLaunchAlso"])
                 : new Dictionary<string, string>();
             settings["DesktopModeLaunchAlso"] = launchAlsoSettings.ContainsKey("DesktopModeLaunchAlso")
                 ? ToListDictionary(launchAlsoSettings["DesktopModeLaunchAlso"])
                 : new Dictionary<string, string>();
-            // Store kill lists
             settings["GameModeKillAlso"] = launchAlsoSettings.ContainsKey("GameModeKillAlso")
                 ? ToListDictionary(launchAlsoSettings["GameModeKillAlso"])
                 : new Dictionary<string, string>();
             settings["DesktopModeKillAlso"] = launchAlsoSettings.ContainsKey("DesktopModeKillAlso")
                 ? ToListDictionary(launchAlsoSettings["DesktopModeKillAlso"])
                 : new Dictionary<string, string>();
-            // Store game selector folders and exclusions in settings
             settings["GameSelectorFolders"] = ToListDictionary(gameSelectorFolders);
             settings["GameSelectorExclusions"] = ToListDictionary(gameSelectorExclusions);
 
@@ -527,7 +507,6 @@ Steam Support Center
                     object accentColor = key.GetValue("ColorizationColor");
                     if (accentColor != null)
                     {
-                        // Convert the DWORD (ARGB) to Color
                         uint color = (uint)(int)accentColor;
                         int a = (int)((color >> 24) & 0xFF);
                         int r = (int)((color >> 16) & 0xFF);
@@ -541,17 +520,118 @@ Steam Support Center
             return System.Drawing.SystemColors.Control;
         }
 
+        // Display configuration API, used to read the current HDR state
+        [DllImport("user32.dll")]
+        private static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);
+
+        [DllImport("user32.dll")]
+        private static extern int QueryDisplayConfig(uint flags, ref uint pathCount, [Out] byte[] paths, ref uint modeCount, [Out] byte[] modes, IntPtr topologyId);
+
+        [DllImport("user32.dll")]
+        private static extern int DisplayConfigGetDeviceInfo([In, Out] byte[] packet);
+
+        private const uint QDC_ONLY_ACTIVE_PATHS = 2;
+        private const int DISPLAYCONFIG_PATH_INFO_SIZE = 72;
+        private const int DISPLAYCONFIG_MODE_INFO_SIZE = 64;
+
+        // Returns true if HDR is on for any display, false if it is off, or null if it can't be determined
+        private static bool? GetHdrState()
+        {
+            uint pathCount, modeCount;
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out pathCount, out modeCount) != 0)
+                return null;
+
+            byte[] paths = new byte[pathCount * DISPLAYCONFIG_PATH_INFO_SIZE];
+            byte[] modes = new byte[modeCount * DISPLAYCONFIG_MODE_INFO_SIZE];
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero) != 0)
+                return null;
+
+            bool anySupported = false;
+            for (int i = 0; i < pathCount; i++)
+            {
+                // The target's adapter ID (8 bytes) and ID (4 bytes) start 20 bytes into each path
+                int target = i * DISPLAYCONFIG_PATH_INFO_SIZE + 20;
+
+                // Windows 11 24H2+: type 15 reports HDR separately from wide color (bit 4 = supported, bit 5 = on)
+                uint flags;
+                bool supported, enabled;
+                if (TryGetColorInfo(paths, target, 15, 36, out flags))
+                {
+                    supported = (flags & 0x10) != 0;
+                    enabled = (flags & 0x20) != 0;
+                }
+                // Older Windows: type 9 (bit 0 = supported, bit 1 = on)
+                else if (TryGetColorInfo(paths, target, 9, 32, out flags))
+                {
+                    supported = (flags & 0x1) != 0;
+                    enabled = (flags & 0x2) != 0;
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (supported && enabled)
+                    return true;
+                if (supported)
+                    anySupported = true;
+            }
+            return anySupported ? (bool?)false : null;
+        }
+
+        private static bool TryGetColorInfo(byte[] paths, int target, int type, int size, out uint flags)
+        {
+            // Header: type, size, adapter ID, target ID (20 bytes), followed by the flags
+            byte[] packet = new byte[size];
+            BitConverter.GetBytes(type).CopyTo(packet, 0);
+            BitConverter.GetBytes(size).CopyTo(packet, 4);
+            Array.Copy(paths, target, packet, 8, 12);
+            bool ok = DisplayConfigGetDeviceInfo(packet) == 0;
+            flags = BitConverter.ToUInt32(packet, 20);
+            return ok;
+        }
+
         private void SimulateWinAltB()
         {
-            // Simulate Win + Alt + B
-            keybd_event(VK_LWIN, 0, 0, 0); // Win down
-            keybd_event(VK_MENU, 0, 0, 0); // Alt down
-            keybd_event(VK_B, 0, 0, 0);    // B down
-            System.Threading.Thread.Sleep(50);         // Brief delay to ensure key press registers
-            keybd_event(VK_B, 0, KEYEVENTF_KEYUP, 0);    // B up
-            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0); // Alt up
-            keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0); // Win up
-            System.Threading.Thread.Sleep(50);         // Brief delay to ensure toggle completes
+            keybd_event(VK_LWIN, 0, 0, 0);
+            keybd_event(VK_MENU, 0, 0, 0);
+            keybd_event(VK_B, 0, 0, 0);
+            System.Threading.Thread.Sleep(50); // Brief delay to ensure key press registers
+            keybd_event(VK_B, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0);
+            System.Threading.Thread.Sleep(50); // Brief delay to ensure toggle completes
+        }
+
+        // Toggle HDR only if it isn't already in the wanted state; if the state is unknown, toggle anyway
+        private void SetHdr(bool enable)
+        {
+            if (GetHdrState() != enable)
+                SimulateWinAltB();
+        }
+
+        // Launch each program that exists; one failing (or a declined UAC prompt) doesn't stop the rest
+        private void LaunchPrograms(IEnumerable<string> programPaths)
+        {
+            foreach (var exePath in programPaths)
+            {
+                if (!File.Exists(exePath))
+                    continue;
+
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = exePath,
+                        WorkingDirectory = Path.GetDirectoryName(exePath), // Keep logs out of GameMode.exe's folder
+                        UseShellExecute = true
+                    });
+                }
+                catch
+                {
+                    // ignore individual failures
+                }
+            }
         }
 
         private string RemoveTrademarkSymbols(string input)
@@ -574,14 +654,12 @@ Steam Support Center
 
                 string entry = rawEntry.Trim().Trim('"');
 
-                // If entry looks like a path, extract filename
                 string imageName = entry;
                 if (entry.IndexOfAny(new[] { '\\', ':' }) >= 0)
                 {
                     imageName = Path.GetFileName(entry);
                 }
 
-                // Ensure we have a file name
                 if (string.IsNullOrWhiteSpace(imageName))
                     continue;
 
@@ -596,7 +674,6 @@ Steam Support Center
                 {
                     bool anyKilled = false;
 
-                    // Try to find running processes by name and kill them
                     try
                     {
                         var processes = Process.GetProcessesByName(procName);
@@ -648,7 +725,6 @@ Steam Support Center
 
         private void LaunchGameSelector()
         {
-            // Read INI settings
             var settings = ReadIniFile();
             var gameSelectorFolders = settings.ContainsKey("GameSelectorFolders")
                 ? settings["GameSelectorFolders"].Keys.ToList()
@@ -657,20 +733,16 @@ Steam Support Center
                 ? settings["GameSelectorExclusions"].Keys.ToList()
                 : new List<string>();
 
-            // Define base paths for Common and User Start Menus
             string commonStartMenu = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu);
             string userStartMenu = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
-            // Build list of folders to search
             var paths = new List<string>();
             foreach (string folder in gameSelectorFolders)
             {
-                // Add paths for both Common and User Start Menus
                 paths.Add(Path.Combine(commonStartMenu, "Programs", folder));
                 paths.Add(Path.Combine(userStartMenu, @"Microsoft\Windows\Start Menu\Programs", folder));
             }
 
-            // Collect game shortcuts, excluding specified exclusions
             var games = paths
                 .Where(Directory.Exists)
                 .SelectMany(path => Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
@@ -697,7 +769,6 @@ Steam Support Center
                 return;
             }
 
-            // Create a new form for game selection
             Form selectorForm = new Form();
             selectorForm.SuspendLayout();
 
@@ -765,7 +836,6 @@ Steam Support Center
             selectorForm.ResumeLayout(false);
             selectorForm.PerformLayout();
 
-            // Ensure form is disposed when closed
             selectorForm.FormClosed += (s, e) => selectorForm.Dispose();
 
             selectorForm.Shown += (s, e) =>
@@ -780,7 +850,6 @@ Steam Support Center
                 selectorForm.Location = new System.Drawing.Point(screen.Width - selectorForm.Width, 0);
             };
 
-            // Show the form modelessly after it is fully built
             selectorForm.Show();
         }
 
@@ -864,22 +933,18 @@ Steam Support Center
 
         private void BtnGameMode_Click(object sender, EventArgs e)
         {
-            // Read INI settings
             var settings = ReadIniFile();
             var gameModeSettings = settings.ContainsKey("GameMode") ? settings["GameMode"] : new Dictionary<string, string>();
             var vibranceSettings = settings.ContainsKey("VibranceSettings") ? settings["VibranceSettings"] : new Dictionary<string, string>();
 
-            // Set button colors
             if (IsEnabled(gameModeSettings, "SetButtonColors"))
             {
                 btnGameMode.BackColor = GetWindowsAccentColor();
                 btnDesktopMode.BackColor = System.Drawing.SystemColors.Control;
             }
 
-            // Kill tasks specified in GameModeKillAlso INI section
             KillProcessesFromSettings(settings, "GameModeKillAlso");
 
-            // Launch game selector
             if (IsEnabled(gameModeSettings, "LaunchGameSelector"))
             {
                 LaunchGameSelector();
@@ -899,44 +964,28 @@ Steam Support Center
                 Process.Start(powerPlanInfo);
             }
 
-            // Set NVIDIA Digital Vibrance using GameVibe setting, default to 0
             if (IsEnabled(gameModeSettings, "SetDigitalVibrance"))
             {
                 string gameVibe = vibranceSettings.ContainsKey("GameVibe") ? vibranceSettings["GameVibe"] : "0";
                 SetDigitalVibrance(gameVibe);
             }
 
-            // Simulate 50 volume up key presses
             if (IsEnabled(gameModeSettings, "AdjustVolume"))
             {
                 for (int i = 0; i < 50; i++)
                 {
-                    keybd_event(VK_VOLUME_UP, 0, 0, 0); // Key down
-                    keybd_event(VK_VOLUME_UP, 0, KEYEVENTF_KEYUP, 0); // Key up
+                    keybd_event(VK_VOLUME_UP, 0, 0, 0);
+                    keybd_event(VK_VOLUME_UP, 0, KEYEVENTF_KEYUP, 0);
                 }
             }
 
-            // Toggle HDR (assumes HDR is off or needs to be enabled)
             if (IsEnabled(gameModeSettings, "ToggleHDR"))
             {
-                SimulateWinAltB();
+                SetHdr(true);
             }
 
-            // Launch additional EXEs from GameModeLaunchAlso
             var gameModeLaunchAlso = settings.ContainsKey("GameModeLaunchAlso") ? settings["GameModeLaunchAlso"] : new Dictionary<string, string>();
-            foreach (var exePath in gameModeLaunchAlso.Keys)
-            {
-                if (File.Exists(exePath))
-                {
-                    ProcessStartInfo startInfo = new ProcessStartInfo
-                    {
-                        FileName = exePath,
-                        WorkingDirectory = Path.GetDirectoryName(exePath), // Keep logs out of GameMode.exe's folder
-                        UseShellExecute = true
-                    };
-                    Process.Start(startInfo);
-                }
-            }
+            LaunchPrograms(gameModeLaunchAlso.Keys);
 
             // Play embedded gamemode.wav after the PlaySound delay (in seconds) without blocking the UI thread; 0 = no sound
             double soundDelay = GetSoundDelaySeconds(gameModeSettings);
@@ -948,19 +997,16 @@ Steam Support Center
 
         private void BtnDesktopMode_Click(object sender, EventArgs e)
         {
-            // Read INI settings
             var settings = ReadIniFile();
             var desktopModeSettings = settings.ContainsKey("DesktopMode") ? settings["DesktopMode"] : new Dictionary<string, string>();
             var vibranceSettings = settings.ContainsKey("VibranceSettings") ? settings["VibranceSettings"] : new Dictionary<string, string>();
 
-            // Set button colors
             if (IsEnabled(desktopModeSettings, "SetButtonColors"))
             {
                 btnDesktopMode.BackColor = GetWindowsAccentColor();
                 btnGameMode.BackColor = System.Drawing.SystemColors.Control;
             }
 
-            // Kill tasks specified in DesktopModeKillAlso INI section
             KillProcessesFromSettings(settings, "DesktopModeKillAlso");
 
             // Set balanced power plan silently
@@ -977,44 +1023,28 @@ Steam Support Center
                 Process.Start(startInfo);
             }
 
-            // Set NVIDIA Digital Vibrance using DeskVibe setting, default to 0
             if (IsEnabled(desktopModeSettings, "SetDigitalVibrance"))
             {
                 string deskVibe = vibranceSettings.ContainsKey("DeskVibe") ? vibranceSettings["DeskVibe"] : "0";
                 SetDigitalVibrance(deskVibe);
             }
 
-            // Simulate 50 volume down key presses
             if (IsEnabled(desktopModeSettings, "AdjustVolume"))
             {
                 for (int i = 0; i < 50; i++)
                 {
-                    keybd_event(VK_VOLUME_DOWN, 0, 0, 0); // Key down
-                    keybd_event(VK_VOLUME_DOWN, 0, KEYEVENTF_KEYUP, 0); // Key up
+                    keybd_event(VK_VOLUME_DOWN, 0, 0, 0);
+                    keybd_event(VK_VOLUME_DOWN, 0, KEYEVENTF_KEYUP, 0);
                 }
             }
 
-            // Toggle HDR (assumes HDR is on or needs to be disabled)
             if (IsEnabled(desktopModeSettings, "ToggleHDR"))
             {
-                SimulateWinAltB();
+                SetHdr(false);
             }
 
-            // Launch additional EXEs from DesktopModeLaunchAlso
             var desktopModeLaunchAlso = settings.ContainsKey("DesktopModeLaunchAlso") ? settings["DesktopModeLaunchAlso"] : new Dictionary<string, string>();
-            foreach (var exePath in desktopModeLaunchAlso.Keys)
-            {
-                if (File.Exists(exePath))
-                {
-                    ProcessStartInfo startInfo = new ProcessStartInfo
-                    {
-                        FileName = exePath,
-                        WorkingDirectory = Path.GetDirectoryName(exePath), // Keep logs out of GameMode.exe's folder
-                        UseShellExecute = true
-                    };
-                    Process.Start(startInfo);
-                }
-            }
+            LaunchPrograms(desktopModeLaunchAlso.Keys);
         }
 
         private void BtnToggleHDR_Click(object sender, EventArgs e)
@@ -1031,7 +1061,7 @@ Steam Support Center
                     FileName = "notepad.exe",
                     Arguments = "\"" + iniPath + "\"",
                     UseShellExecute = true,
-                    Verb = "runas" // Run as admin
+                    Verb = "runas"
                 };
                 try
                 {
@@ -1044,15 +1074,8 @@ Steam Support Center
             }
         }
 
-        /// <summary>
-        /// Required designer variable.
-        /// </summary>
         private System.ComponentModel.IContainer components = null;
 
-        /// <summary>
-        /// Clean up any resources being used.
-        /// </summary>
-        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
             if (disposing && (components != null))
@@ -1064,10 +1087,6 @@ Steam Support Center
 
         #region Windows Form Designer generated code
 
-        /// <summary>
-        /// Required method for Designer support - do not modify
-        /// the contents of this method with the code editor.
-        /// </summary>
         private void InitializeComponent()
         {
             this.components = new System.ComponentModel.Container();
@@ -1077,49 +1096,36 @@ Steam Support Center
             this.btnSettings = new System.Windows.Forms.Button();
             this.toolTip = new System.Windows.Forms.ToolTip(this.components);
             this.SuspendLayout();
-            //this.BackColor = System.Drawing.Color.DarkGray;
-            // 
-            // btnGameMode
-            // 
             this.btnGameMode.Location = new System.Drawing.Point(15, 30);
             this.btnGameMode.Name = "btnGameMode";
             this.btnGameMode.Size = new System.Drawing.Size(120, 100);
             this.btnGameMode.TabIndex = 0;
             this.btnGameMode.Text = "";
             this.btnGameMode.UseVisualStyleBackColor = true;
-            this.btnGameMode.Image = LoadIcoAsBitmap("Game_Mode.game.ico", Dpi(120), Dpi(100)); // Scale to button size
+            this.btnGameMode.Image = LoadWindowsIconAsBitmap("DDORes.dll", 2207, Dpi(120), Dpi(100));
             this.btnGameMode.ImageAlign = System.Drawing.ContentAlignment.MiddleCenter;
             this.btnGameMode.Click += new System.EventHandler(this.BtnGameMode_Click);
             this.toolTip.SetToolTip(this.btnGameMode, "Game Mode");
-            // 
-            // btnDesktopMode
-            // 
             this.btnDesktopMode.Location = new System.Drawing.Point(150, 30);
             this.btnDesktopMode.Name = "btnDesktopMode";
             this.btnDesktopMode.Size = new System.Drawing.Size(120, 100);
             this.btnDesktopMode.TabIndex = 1;
-            this.btnDesktopMode.Text = ""; // Removed "Desktop Mode" text
+            this.btnDesktopMode.Text = "";
             this.btnDesktopMode.UseVisualStyleBackColor = true;
-            this.btnDesktopMode.Image = LoadIcoAsBitmap("Game_Mode.desktop.ico", Dpi(120), Dpi(100)); // Scale to button size
+            this.btnDesktopMode.Image = LoadWindowsIconAsBitmap("imageres.dll", 110, Dpi(120), Dpi(100));
             this.btnDesktopMode.ImageAlign = System.Drawing.ContentAlignment.MiddleCenter;
             this.btnDesktopMode.Click += new System.EventHandler(this.BtnDesktopMode_Click);
             this.toolTip.SetToolTip(this.btnDesktopMode, "Desktop Mode");
-            // 
-            // btnToggleHDR
-            // 
             this.btnToggleHDR.Location = new System.Drawing.Point(127, 140);
             this.btnToggleHDR.Name = "btnToggleHDR";
             this.btnToggleHDR.Size = new System.Drawing.Size(30, 30);
             this.btnToggleHDR.TabIndex = 2;
             this.btnToggleHDR.Text = "";
             this.btnToggleHDR.UseVisualStyleBackColor = true;
-            this.btnToggleHDR.Image = LoadSystemIconAsBitmap(@"C:\Windows\System32\shell32.dll", 15, Dpi(24), Dpi(24)); // Smaller monitor icon
+            this.btnToggleHDR.Image = LoadSystemIconAsBitmap(@"C:\Windows\System32\shell32.dll", 15, Dpi(24), Dpi(24)); // Monitor icon
             this.btnToggleHDR.ImageAlign = System.Drawing.ContentAlignment.MiddleCenter;
             this.btnToggleHDR.Click += new System.EventHandler(this.BtnToggleHDR_Click);
             this.toolTip.SetToolTip(this.btnToggleHDR, "Toggle HDR");
-            // 
-            // btnSettings
-            // 
             this.btnSettings.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnSettings.FlatAppearance.BorderSize = 0;
             this.btnSettings.FlatAppearance.MouseOverBackColor = System.Drawing.Color.Transparent;
@@ -1130,22 +1136,16 @@ Steam Support Center
             this.btnSettings.TabIndex = 3;
             this.btnSettings.Text = "";
             this.btnSettings.UseVisualStyleBackColor = true;
-            this.btnSettings.Image = LoadIcoAsBitmap("Game_Mode.settings.ico", Dpi(16), Dpi(16)); // Changed to embedded resource
+            this.btnSettings.Image = LoadWindowsIconAsBitmap("shell32.dll", 16826, Dpi(16), Dpi(16));
             this.btnSettings.ImageAlign = System.Drawing.ContentAlignment.MiddleCenter;
             this.btnSettings.Click += new System.EventHandler(this.BtnSettings_Click);
             this.toolTip.SetToolTip(this.btnSettings, "Settings");
-            // 
-            // toolTip
-            // 
             this.toolTip.AutoPopDelay = 5000;
             this.toolTip.InitialDelay = 500;
             this.toolTip.ReshowDelay = 100;
-            // 
-            // Form1
-            // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(284, 191); // Increased height to accommodate new button
+            this.ClientSize = new System.Drawing.Size(284, 191);
             this.Controls.Add(this.btnSettings);
             this.Controls.Add(this.btnToggleHDR);
             this.Controls.Add(this.btnDesktopMode);
@@ -1156,7 +1156,7 @@ Steam Support Center
             this.ShowIcon = false;
             this.ShowInTaskbar = true;
             this.Name = "Form1";
-            this.Opacity = 0.50; // Set transparency percentage
+            this.Opacity = 0.50;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             this.Text = "Game Mode";
             this.ResumeLayout(false);
@@ -1170,57 +1170,116 @@ Steam Support Center
         private System.Windows.Forms.Button btnSettings;
         private System.Windows.Forms.ToolTip toolTip;
 
-        private System.Drawing.Bitmap LoadIcoAsBitmap(string resourceName, int targetWidth, int targetHeight)
+        // Windows resource API, used to read icons out of the Windows icon files
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindResource(IntPtr hModule, IntPtr lpName, IntPtr lpType);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LoadResource(IntPtr hModule, IntPtr hResInfo);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LockResource(IntPtr hResData);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint SizeofResource(IntPtr hModule, IntPtr hResInfo);
+
+        private const uint LOAD_LIBRARY_AS_DATAFILE = 0x2;
+        private const uint LOAD_LIBRARY_AS_IMAGE_RESOURCE = 0x20;
+        private const int RT_ICON = 3;
+        private const int RT_GROUP_ICON = 14;
+
+        private static byte[] ReadResource(IntPtr module, int id, int type)
+        {
+            IntPtr info = FindResource(module, (IntPtr)id, (IntPtr)type);
+            if (info == IntPtr.Zero)
+                throw new Exception("Resource " + id + " not found");
+
+            byte[] data = new byte[SizeofResource(module, info)];
+            Marshal.Copy(LockResource(LoadResource(module, info)), data, 0, data.Length);
+            return data;
+        }
+
+        // Read an icon, with all of its sizes, from a file in System32 and return it in ICO file format
+        private static byte[] ReadWindowsIcon(string fileName, int iconId)
+        {
+            string path = Path.Combine(Environment.SystemDirectory, fileName);
+            IntPtr module = LoadLibraryEx(path, IntPtr.Zero, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+            if (module == IntPtr.Zero)
+                throw new Exception("Cannot load " + path);
+
+            try
+            {
+                byte[] group = ReadResource(module, iconId, RT_GROUP_ICON);
+                int count = BitConverter.ToUInt16(group, 4);
+                byte[][] images = new byte[count][];
+                for (int i = 0; i < count; i++)
+                    images[i] = ReadResource(module, BitConverter.ToUInt16(group, 6 + i * 14 + 12), RT_ICON);
+
+                using (var ms = new MemoryStream())
+                using (var writer = new BinaryWriter(ms))
+                {
+                    writer.Write((ushort)0);
+                    writer.Write((ushort)1);
+                    writer.Write((ushort)count);
+                    int offset = 6 + 16 * count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        writer.Write(group, 6 + i * 14, 8);
+                        writer.Write((uint)images[i].Length);
+                        writer.Write((uint)offset);
+                        offset += images[i].Length;
+                    }
+                    foreach (byte[] image in images)
+                        writer.Write(image);
+                    writer.Flush();
+                    return ms.ToArray();
+                }
+            }
+            finally
+            {
+                FreeLibrary(module);
+            }
+        }
+
+        private System.Drawing.Bitmap LoadWindowsIconAsBitmap(string fileName, int iconId, int targetWidth, int targetHeight)
         {
             try
             {
-                // Load the embedded ICO resource
-                using (var stream = GetType().Assembly.GetManifestResourceStream(resourceName))
+                byte[] icoData = ReadWindowsIcon(fileName, iconId);
+
+                // Get the sharpest image in the icon for the target size
+                using (var originalBitmap = GetBestIcoFrame(icoData, Math.Max(targetWidth, targetHeight)))
                 {
-                    if (stream == null)
+                    // Calculate scaling to fit within target dimensions while preserving aspect ratio
+                    float aspectRatio = (float)originalBitmap.Width / originalBitmap.Height;
+                    int newWidth, newHeight;
+                    if (aspectRatio > (float)targetWidth / targetHeight)
                     {
-                        System.Diagnostics.Debug.WriteLine("Error: Embedded resource '" + resourceName + "' not found.");
-                        return null;
+                        newWidth = targetWidth;
+                        newHeight = (int)(targetWidth / aspectRatio);
                     }
-                    byte[] icoData;
-                    using (var ms = new MemoryStream())
+                    else
                     {
-                        stream.CopyTo(ms);
-                        icoData = ms.ToArray();
+                        newHeight = targetHeight;
+                        newWidth = (int)(targetHeight * aspectRatio);
                     }
 
-                    // Get the sharpest image in the icon for the target size
-                    using (var originalBitmap = GetBestIcoFrame(icoData, Math.Max(targetWidth, targetHeight)))
+                    var scaledBitmap = new System.Drawing.Bitmap(newWidth, newHeight);
+                    using (var graphics = System.Drawing.Graphics.FromImage(scaledBitmap))
                     {
-                        // Calculate scaling to fit within target dimensions while preserving aspect ratio
-                        float aspectRatio = (float)originalBitmap.Width / originalBitmap.Height;
-                        int newWidth, newHeight;
-                        if (aspectRatio > (float)targetWidth / targetHeight)
-                        {
-                            newWidth = targetWidth;
-                            newHeight = (int)(targetWidth / aspectRatio);
-                        }
-                        else
-                        {
-                            newHeight = targetHeight;
-                            newWidth = (int)(targetHeight * aspectRatio);
-                        }
-
-                        // Create a new bitmap with the scaled size
-                        var scaledBitmap = new System.Drawing.Bitmap(newWidth, newHeight);
-                        using (var graphics = System.Drawing.Graphics.FromImage(scaledBitmap))
-                        {
-                            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                            graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                            graphics.DrawImage(originalBitmap, 0, 0, newWidth, newHeight);
-                        }
-                        return scaledBitmap;
+                        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                        graphics.DrawImage(originalBitmap, 0, 0, newWidth, newHeight);
                     }
+                    return scaledBitmap;
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine("Error loading embedded ICO: " + ex.Message);
+                System.Diagnostics.Debug.WriteLine("Error loading icon " + iconId + " from " + fileName + ": " + ex.Message);
                 return null;
             }
         }
@@ -1268,7 +1327,6 @@ Steam Support Center
         {
             try
             {
-                // Extract the icon from the system file
                 IntPtr[] hIcon = new IntPtr[1];
                 uint result = ExtractIconEx(filePath, iconIndex, hIcon, null, 1);
                 if (result == 0 || hIcon[0] == IntPtr.Zero)
@@ -1281,7 +1339,6 @@ Steam Support Center
                 {
                     using (var icon = System.Drawing.Icon.FromHandle(hIcon[0]))
                     {
-                        // Get the icon's bitmap
                         using (var originalBitmap = icon.ToBitmap())
                         {
                             // Calculate scaling to fit within target dimensions while preserving aspect ratio
@@ -1298,7 +1355,6 @@ Steam Support Center
                                 newWidth = (int)(targetHeight * aspectRatio);
                             }
 
-                            // Create a new bitmap with the scaled size
                             var scaledBitmap = new System.Drawing.Bitmap(newWidth, newHeight);
                             using (var graphics = System.Drawing.Graphics.FromImage(scaledBitmap))
                             {
