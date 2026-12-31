@@ -2,8 +2,6 @@
 
 A small Windows app that switches my PC into "Game Mode" before playing a game, and back into "Desktop Mode" when I'm done.
 
-This started as a script and predates Microsoft's "Game Mode" option in Windows. I'm not changing the name.
-
 ## What it does
 
 | | Game Mode | Desktop Mode |
