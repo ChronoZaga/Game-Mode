@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-set "VERSION=2.2.0.0"
+set "VERSION=2.3.0.0"
 
 set "ICON_DLL=%SystemRoot%\System32\DDORes.dll"
 set "ICON_ID=2207"

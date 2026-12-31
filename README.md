@@ -10,6 +10,7 @@ This started as a script and predates Microsoft's "Game Mode" option in Windows.
 |---|---|---|
 | Programs | Closes and launches the ones you list | Closes and launches the ones you list |
 | Game launcher | Opens | - |
+| Windows Game Mode option | Turned on if it's off | - |
 | Power plan | High performance | Balanced |
 | Nvidia digital vibrance | About 60% | 50% (Nvidia's default) |
 | Volume | 100% | 0% |

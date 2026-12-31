@@ -301,6 +301,7 @@ namespace Game_Mode
 [GameMode]
 SetButtonColors=1
 LaunchGameSelector=1
+SetWinGameMode=1
 SetPowerPlan=1
 SetDigitalVibrance=1
 AdjustVolume=1
@@ -518,6 +519,28 @@ Steam Support Center
             }
             // Fallback to a default color
             return System.Drawing.SystemColors.Control;
+        }
+
+        // Turn on Settings > Gaming > Game Mode if it's off. Windows treats a missing value as on,
+        // so the registry is only written when the option has been turned off
+        private void EnableWindowsGameMode()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\GameBar", true))
+                {
+                    if (key == null)
+                        return;
+
+                    object value = key.GetValue("AutoGameModeEnabled");
+                    if (value != null && !(value is int && (int)value == 1))
+                        key.SetValue("AutoGameModeEnabled", 1, RegistryValueKind.DWord);
+                }
+            }
+            catch
+            {
+                // Couldn't read or change the setting; carry on with the rest of the mode switch
+            }
         }
 
         // Display configuration API, used to read the current HDR state
@@ -948,6 +971,12 @@ Steam Support Center
             if (IsEnabled(gameModeSettings, "LaunchGameSelector"))
             {
                 LaunchGameSelector();
+            }
+
+            // Make sure the Game Mode option in Windows Settings is on
+            if (IsEnabled(gameModeSettings, "SetWinGameMode"))
+            {
+                EnableWindowsGameMode();
             }
 
             // Set high performance power plan silently
