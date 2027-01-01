@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-set "VERSION=2.3.0.0"
+set "VERSION=2.4.0.0"
 
 set "ICON_DLL=%SystemRoot%\System32\DDORes.dll"
 set "ICON_ID=2207"
@@ -43,7 +43,7 @@ echo Building GameMode.exe v%VERSION% (x64)...
  "/win32icon:%ICON_TMP%" ^
  /resource:gamemode.wav,Game_Mode.gamemode.wav ^
  "/r:%REF%\mscorlib.dll" "/r:%REF%\System.dll" "/r:%REF%\System.Core.dll" "/r:%REF%\System.Drawing.dll" ^
- "/r:%REF%\System.Windows.Forms.dll" "/r:%REF%\System.Management.dll" "/r:%REF%\Microsoft.CSharp.dll" ^
+ "/r:%REF%\System.Windows.Forms.dll" "/r:%REF%\Microsoft.CSharp.dll" ^
  /out:GameMode.exe GameMode.cs "%VERFILE%"
 set "ERR=%ERRORLEVEL%"
 del "%VERFILE%" >nul 2>&1

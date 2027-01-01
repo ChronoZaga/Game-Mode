@@ -25,7 +25,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCulture("")]
 [assembly: ComVisible(false)]
 [assembly: Guid("f94acb43-f253-425a-8565-5c2ee5926250")]
-[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2", FrameworkDisplayName = ".NET Framework 4.7.2")]
+#if !NET // Modern .NET adds its own TargetFramework attribute
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8.1", FrameworkDisplayName = ".NET Framework 4.8.1")]
+#endif
 
 namespace Game_Mode
 {
@@ -50,10 +52,16 @@ namespace Game_Mode
         [DllImport("user32.dll")]
         private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, uint dwExtraInfo);
 
-        // DWM titlebar text color
+        // DWM titlebar and border colors
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+        // Gives the scroll bar of a list a dark look
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        private const int DWMWA_BORDER_COLOR = 34;
         private const int DWMWA_CAPTION_COLOR = 35;
         private const int DWMWA_TEXT_COLOR = 36;
 
@@ -109,7 +117,38 @@ namespace Game_Mode
         private const byte VK_B = 0x42;
         private const uint KEYEVENTF_KEYUP = 0x0002;
 
+        private const int ERROR_CANCELLED = 1223; // User declined the UAC prompt
+
+        // Dark mode colors
+        private static readonly System.Drawing.Color DarkBack = System.Drawing.Color.FromArgb(32, 32, 32);
+        private static readonly System.Drawing.Color DarkControl = System.Drawing.Color.FromArgb(45, 45, 45);
+        private static readonly System.Drawing.Color DarkHover = System.Drawing.Color.FromArgb(62, 62, 62);
+        private static readonly System.Drawing.Color DarkPressed = System.Drawing.Color.FromArgb(75, 75, 75);
+        private static readonly System.Drawing.Color DarkBorder = System.Drawing.Color.FromArgb(90, 90, 90);
+        private static readonly System.Drawing.Color DarkText = System.Drawing.Color.FromArgb(230, 230, 230);
+
+        // Light mode colors for the rounded buttons
+        private static readonly System.Drawing.Color LightControl = System.Drawing.Color.FromArgb(247, 247, 247);
+        private static readonly System.Drawing.Color LightHover = System.Drawing.Color.FromArgb(236, 236, 236);
+        private static readonly System.Drawing.Color LightPressed = System.Drawing.Color.FromArgb(224, 224, 224);
+        private static readonly System.Drawing.Color LightBorder = System.Drawing.Color.FromArgb(204, 204, 204);
+
         private readonly string iniPath;
+
+        // The mode button last clicked, shown in the accent color; null until one is clicked
+        private Button activeButton;
+
+        // Light bulb for the HDR button, lit when HDR is on
+        private System.Drawing.Bitmap hdrOnImage;
+        private System.Drawing.Bitmap hdrOffImage;
+
+        // Waits for Windows to finish switching HDR, then stops
+        private System.Windows.Forms.Timer hdrTimer;
+        private int hdrChecksLeft;
+        private bool? hdrStateBeforeToggle;
+
+        // The open game selector window, or null when there isn't one
+        private Form gameSelector;
 
         // Screen DPI scale (1.0 = 100%), used for sizes that are set in pixels
         private static readonly float dpiScale = GetDpiScale();
@@ -141,62 +180,139 @@ namespace Game_Mode
         {
             InitializeComponent();
 
-            ApplyTitleBarTextColor();
+            ApplyTheme();
             SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
 
-            this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(@"C:\Windows\System32\joy.cpl");
+            this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Path.Combine(Environment.SystemDirectory, "joy.cpl"));
 
-            iniPath = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "GameMode.ini");
+            iniPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "GameMode.ini");
 
             CreateIniFileIfNotExists();
 
             InitializeNVAPI();
 
+            UpdateHdrIcon();
+
+            // Only runs for a few seconds after this app toggles HDR
+            hdrTimer = new System.Windows.Forms.Timer(components);
+            hdrTimer.Interval = 500;
+            hdrTimer.Tick += HdrTimer_Tick;
+
             this.FormClosed += Form1_FormClosed;
         }
 
-        private void ApplyTitleBarTextColor()
+        // Settings > Personalization > Colors > app mode; a missing value means light
+        private static bool IsDarkMode()
         {
-            // Pin the caption to its current color (so it doesn't change when the window is inactive),
-            // then paint the title text in that exact same color
-            int titleBarColor = GetTitleBarColor();
-            DwmSetWindowAttribute(this.Handle, DWMWA_CAPTION_COLOR, ref titleBarColor, sizeof(int));
-            DwmSetWindowAttribute(this.Handle, DWMWA_TEXT_COLOR, ref titleBarColor, sizeof(int));
-
-            // Match the window background to the titlebar too
-            this.BackColor = System.Drawing.ColorTranslator.FromWin32(titleBarColor);
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+            {
+                object value = key == null ? null : key.GetValue("AppsUseLightTheme");
+                return value is int && (int)value == 0;
+            }
         }
 
-        // Returns the titlebar color as a COLORREF (0x00BBGGRR)
-        private int GetTitleBarColor()
+        // Match every open window to the current Windows light/dark setting
+        private void ApplyTheme()
         {
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM"))
+            bool dark = IsDarkMode();
+            ApplyWindowColors(this, dark);
+            ApplyButtonColors(dark);
+
+            if (gameSelector != null)
+                ApplySelectorTheme(gameSelector, dark);
+        }
+
+        // Paint the window, title bar, title text and border in one color, even when Windows
+        // is set to show the accent color on title bars
+        private static void ApplyWindowColors(Form form, bool dark)
+        {
+            form.BackColor = dark ? DarkBack : System.Drawing.Color.White;
+
+            // See-through is harder to notice on white, so light mode needs more of it
+            form.Opacity = dark ? 0.99 : 0.93;
+
+            // Dark or light close button
+            int useDark = dark ? 1 : 0;
+            DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
+
+            int color = System.Drawing.ColorTranslator.ToWin32(form.BackColor);
+            DwmSetWindowAttribute(form.Handle, DWMWA_BORDER_COLOR, ref color, sizeof(int));
+            DwmSetWindowAttribute(form.Handle, DWMWA_CAPTION_COLOR, ref color, sizeof(int));
+            DwmSetWindowAttribute(form.Handle, DWMWA_TEXT_COLOR, ref color, sizeof(int));
+        }
+
+        private void ApplyButtonColors(bool dark)
+        {
+            foreach (RoundButton button in new[] { btnGameMode, btnDesktopMode, btnToggleHDR })
             {
-                // "Show accent color on title bars and window borders" is on
-                if (key != null)
+                button.CornerRadius = Dpi(8); // Same as Windows 11 window corners
+                StyleButton(button, dark);
+                if (button == activeButton)
                 {
-                    object prevalence = key.GetValue("ColorPrevalence");
-                    if (prevalence is int && (int)prevalence == 1)
+                    System.Drawing.Color accent = System.Drawing.Color.FromArgb(255, GetWindowsAccentColor());
+                    button.BackColor = accent;
+                    button.BorderColor = accent;
+                    button.HoverColor = Blend(accent, System.Drawing.Color.White, 0.15f);
+                    button.PressedColor = Blend(accent, System.Drawing.Color.Black, 0.15f);
+                }
+                button.Invalidate();
+            }
+        }
+
+        // Mix some of a second color into the first
+        private static System.Drawing.Color Blend(System.Drawing.Color color, System.Drawing.Color other, float amount)
+        {
+            return System.Drawing.Color.FromArgb(
+                (int)(color.R + (other.R - color.R) * amount),
+                (int)(color.G + (other.G - color.G) * amount),
+                (int)(color.B + (other.B - color.B) * amount));
+        }
+
+        private static void StyleButton(RoundButton button, bool dark)
+        {
+            button.BackColor = dark ? DarkControl : LightControl;
+            button.BorderColor = dark ? DarkBorder : LightBorder;
+            button.HoverColor = dark ? DarkHover : LightHover;
+            button.PressedColor = dark ? DarkPressed : LightPressed;
+            button.ForeColor = dark ? DarkText : System.Drawing.Color.Black;
+            button.Invalidate();
+        }
+
+        private static void ApplySelectorTheme(Form form, bool dark)
+        {
+            ApplyWindowColors(form, dark);
+
+            foreach (Control control in form.Controls)
+            {
+                RoundButton button = control as RoundButton;
+                if (button != null)
+                    StyleButton(button, dark);
+
+                RoundPanel panel = control as RoundPanel;
+                if (panel != null)
+                {
+                    panel.BackColor = form.BackColor;
+                    panel.BorderColor = dark ? DarkBorder : LightBorder;
+                    panel.Invalidate();
+
+                    foreach (GameList list in panel.Controls)
                     {
-                        object accentColor = key.GetValue("AccentColor");
-                        if (accentColor is int)
-                        {
-                            // AccentColor is stored as 0xAABBGGRR; dropping alpha gives a COLORREF
-                            return (int)accentColor & 0x00FFFFFF;
-                        }
+                        list.BackColor = form.BackColor;
+                        list.ForeColor = dark ? DarkText : System.Drawing.Color.Black;
+                        list.SelectedColor = System.Drawing.Color.FromArgb(255, GetWindowsAccentColor());
+                        list.Invalidate();
+                        SetWindowTheme(list.Handle, dark ? "DarkMode_Explorer" : null, null);
                     }
                 }
             }
-            // Default light titlebar
-            return System.Drawing.ColorTranslator.ToWin32(System.Drawing.Color.White);
         }
 
         private void SystemEvents_UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            // Re-apply if the accent color or titlebar setting changes while running
+            // Re-apply if light/dark mode or the accent color changes while running
             if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color)
             {
-                ApplyTitleBarTextColor();
+                ApplyTheme();
             }
         }
 
@@ -205,7 +321,7 @@ namespace Game_Mode
             try
             {
                 // Load nvapi64.dll from System32 for x64
-                string nvapi64Path = Path.Combine(@"C:\Windows\System32", "nvapi64.dll");
+                string nvapi64Path = Path.Combine(Environment.SystemDirectory, "nvapi64.dll");
                 nvapiHandle = LoadLibrary(nvapi64Path);
                 if (nvapiHandle == IntPtr.Zero)
                     return; // No NVIDIA driver installed
@@ -336,7 +452,6 @@ olk
 ms-teams
 CiscoCollabHost
 EZWinGet
-Claude
 OneDrive
 KeePass
 
@@ -499,7 +614,7 @@ Steam Support Center
             return enabled;
         }
 
-        private System.Drawing.Color GetWindowsAccentColor()
+        private static System.Drawing.Color GetWindowsAccentColor()
         {
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM"))
             {
@@ -614,8 +729,29 @@ Steam Support Center
             return ok;
         }
 
+        // Lit bulb when HDR is on for any display, dim bulb when it's off or not available
+        private void UpdateHdrIcon()
+        {
+            System.Drawing.Bitmap image = GetHdrState() == true ? hdrOnImage : hdrOffImage;
+            if (btnToggleHDR.Image != image)
+                btnToggleHDR.Image = image;
+        }
+
+        // Windows takes a moment to switch HDR, so check until the state changes (5 seconds at most)
+        private void HdrTimer_Tick(object sender, EventArgs e)
+        {
+            UpdateHdrIcon();
+
+            bool? state = GetHdrState();
+            hdrChecksLeft--;
+            if (hdrChecksLeft <= 0 || (state != null && state != hdrStateBeforeToggle))
+                hdrTimer.Stop();
+        }
+
         private void SimulateWinAltB()
         {
+            hdrStateBeforeToggle = GetHdrState();
+
             keybd_event(VK_LWIN, 0, 0, 0);
             keybd_event(VK_MENU, 0, 0, 0);
             keybd_event(VK_B, 0, 0, 0);
@@ -624,6 +760,9 @@ Steam Support Center
             keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
             keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0);
             System.Threading.Thread.Sleep(50); // Brief delay to ensure toggle completes
+
+            hdrChecksLeft = 10;
+            hdrTimer.Start();
         }
 
         // Toggle HDR only if it isn't already in the wanted state; if the state is unknown, toggle anyway
@@ -748,6 +887,13 @@ Steam Support Center
 
         private void LaunchGameSelector()
         {
+            // Only one selector at a time; bring the open one forward instead
+            if (gameSelector != null)
+            {
+                gameSelector.Activate();
+                return;
+            }
+
             var settings = ReadIniFile();
             var gameSelectorFolders = settings.ContainsKey("GameSelectorFolders")
                 ? settings["GameSelectorFolders"].Keys.ToList()
@@ -772,7 +918,7 @@ Steam Support Center
                 .Where(IsGameShortcut)
                 .Select(file => new
                 {
-                    BaseName = RemoveTrademarkSymbols(Path.GetFileNameWithoutExtension(file)),
+                    BaseName = RemoveTrademarkSymbols(Path.GetFileNameWithoutExtension(file)).ToUpperInvariant(),
                     FullName = file
                 })
                 .Where(g => !gameSelectorExclusions.Contains(g.BaseName, StringComparer.OrdinalIgnoreCase))
@@ -795,7 +941,9 @@ Steam Support Center
             Form selectorForm = new Form();
             selectorForm.SuspendLayout();
 
-            selectorForm.Icon = System.Drawing.Icon.ExtractAssociatedIcon(@"C:\Windows\System32\joy.cpl");
+            selectorForm.ShowIcon = false;
+            selectorForm.Padding = new Padding(Dpi(8));
+            selectorForm.Font = this.Font;
             selectorForm.Text = "Choose a Game";
             selectorForm.Size = new System.Drawing.Size(Dpi(300), Dpi(400));
             selectorForm.StartPosition = FormStartPosition.Manual;
@@ -804,15 +952,25 @@ Steam Support Center
             selectorForm.Location = new System.Drawing.Point(-10000, -10000);
 
             selectorForm.FormBorderStyle = FormBorderStyle.FixedSingle;
-            selectorForm.Opacity = 0.50;
             selectorForm.MaximizeBox = false;
             selectorForm.MinimizeBox = false;
 
-            ListBox listBox = new ListBox
+            GameList listBox = new GameList
             {
+                Font = new System.Drawing.Font(this.Font.FontFamily, 10F), // A little bigger than the buttons
                 Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.None, // The panel around it draws the rounded border
                 SelectionMode = SelectionMode.One
             };
+
+            RoundPanel listPanel = new RoundPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(Dpi(5)),
+                CornerRadius = Dpi(8)
+            };
+            listBox.ItemHeight = listBox.Font.Height + Dpi(4);
+            listPanel.Controls.Add(listBox);
 
             listBox.BeginUpdate();
             foreach (var game in games)
@@ -822,8 +980,9 @@ Steam Support Center
             listBox.DisplayMember = "Display";
             listBox.EndUpdate();
 
-            Button okButton = new Button
+            Button okButton = new RoundButton
             {
+                CornerRadius = Dpi(8),
                 Text = "OK",
                 Dock = DockStyle.Bottom,
                 Height = Dpi(30)
@@ -839,27 +998,55 @@ Steam Support Center
                         WorkingDirectory = Path.GetDirectoryName((string)selected.Path),
                         UseShellExecute = true
                     };
-                    Process.Start(startInfo);
+                    try
+                    {
+                        Process.Start(startInfo);
+                    }
+                    catch (System.ComponentModel.Win32Exception ex)
+                    {
+                        // Leave the selector open so another game can be picked; stay quiet if the UAC prompt was declined
+                        if (ex.NativeErrorCode != ERROR_CANCELLED)
+                            MessageBox.Show(selectorForm, "Couldn't launch the game: " + ex.Message, "Game Mode", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
                     selectorForm.Close();
                 }
             };
 
-            Button cancelButton = new Button
+            Button cancelButton = new RoundButton
             {
+                CornerRadius = Dpi(8),
                 Text = "Cancel",
                 Dock = DockStyle.Bottom,
                 Height = Dpi(30)
             };
             cancelButton.Click += (s, e) => selectorForm.Close();
 
-            selectorForm.Controls.Add(listBox);
+            selectorForm.Controls.Add(listPanel);
+            selectorForm.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = Dpi(8) }); // Gap
             selectorForm.Controls.Add(okButton);
+            selectorForm.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = Dpi(6) }); // Gap
             selectorForm.Controls.Add(cancelButton);
+
+            // Fit the window to the longest title and the number of games, up to half of the screen each way
+            var screenArea = Screen.PrimaryScreen.WorkingArea;
+            int neededWidth = listBox.GetFullWidth() + listPanel.Padding.Horizontal + selectorForm.Padding.Horizontal +
+                selectorForm.Width - selectorForm.ClientSize.Width;
+            int neededHeight = Math.Max(listBox.Items.Count, 5) * listBox.ItemHeight + listPanel.Padding.Vertical +
+                okButton.Height + cancelButton.Height + Dpi(8) + Dpi(6) + selectorForm.Padding.Vertical +
+                selectorForm.Height - selectorForm.ClientSize.Height;
+            selectorForm.Size = new System.Drawing.Size(
+                Math.Min(Math.Max(selectorForm.Width, neededWidth), screenArea.Width / 2),
+                Math.Min(neededHeight, screenArea.Height / 2));
 
             selectorForm.ResumeLayout(false);
             selectorForm.PerformLayout();
 
-            selectorForm.FormClosed += (s, e) => selectorForm.Dispose();
+            selectorForm.FormClosed += (s, e) =>
+            {
+                gameSelector = null;
+                selectorForm.Dispose();
+            };
 
             selectorForm.Shown += (s, e) =>
             {
@@ -873,6 +1060,8 @@ Steam Support Center
                 selectorForm.Location = new System.Drawing.Point(screen.Width - selectorForm.Width, 0);
             };
 
+            gameSelector = selectorForm;
+            ApplySelectorTheme(selectorForm, IsDarkMode());
             selectorForm.Show();
         }
 
@@ -956,14 +1145,16 @@ Steam Support Center
 
         private void BtnGameMode_Click(object sender, EventArgs e)
         {
+            UpdateHdrIcon();
+
             var settings = ReadIniFile();
             var gameModeSettings = settings.ContainsKey("GameMode") ? settings["GameMode"] : new Dictionary<string, string>();
             var vibranceSettings = settings.ContainsKey("VibranceSettings") ? settings["VibranceSettings"] : new Dictionary<string, string>();
 
             if (IsEnabled(gameModeSettings, "SetButtonColors"))
             {
-                btnGameMode.BackColor = GetWindowsAccentColor();
-                btnDesktopMode.BackColor = System.Drawing.SystemColors.Control;
+                activeButton = btnGameMode;
+                ApplyButtonColors(IsDarkMode());
             }
 
             KillProcessesFromSettings(settings, "GameModeKillAlso");
@@ -1026,14 +1217,16 @@ Steam Support Center
 
         private void BtnDesktopMode_Click(object sender, EventArgs e)
         {
+            UpdateHdrIcon();
+
             var settings = ReadIniFile();
             var desktopModeSettings = settings.ContainsKey("DesktopMode") ? settings["DesktopMode"] : new Dictionary<string, string>();
             var vibranceSettings = settings.ContainsKey("VibranceSettings") ? settings["VibranceSettings"] : new Dictionary<string, string>();
 
             if (IsEnabled(desktopModeSettings, "SetButtonColors"))
             {
-                btnDesktopMode.BackColor = GetWindowsAccentColor();
-                btnGameMode.BackColor = System.Drawing.SystemColors.Control;
+                activeButton = btnDesktopMode;
+                ApplyButtonColors(IsDarkMode());
             }
 
             KillProcessesFromSettings(settings, "DesktopModeKillAlso");
@@ -1083,6 +1276,8 @@ Steam Support Center
 
         private void BtnSettings_Click(object sender, EventArgs e)
         {
+            UpdateHdrIcon();
+
             if (File.Exists(iniPath))
             {
                 ProcessStartInfo startInfo = new ProcessStartInfo
@@ -1119,9 +1314,9 @@ Steam Support Center
         private void InitializeComponent()
         {
             this.components = new System.ComponentModel.Container();
-            this.btnGameMode = new System.Windows.Forms.Button();
-            this.btnDesktopMode = new System.Windows.Forms.Button();
-            this.btnToggleHDR = new System.Windows.Forms.Button();
+            this.btnGameMode = new RoundButton();
+            this.btnDesktopMode = new RoundButton();
+            this.btnToggleHDR = new RoundButton();
             this.btnSettings = new System.Windows.Forms.Button();
             this.toolTip = new System.Windows.Forms.ToolTip(this.components);
             this.SuspendLayout();
@@ -1151,7 +1346,9 @@ Steam Support Center
             this.btnToggleHDR.TabIndex = 2;
             this.btnToggleHDR.Text = "";
             this.btnToggleHDR.UseVisualStyleBackColor = true;
-            this.btnToggleHDR.Image = LoadSystemIconAsBitmap(@"C:\Windows\System32\shell32.dll", 15, Dpi(24), Dpi(24)); // Monitor icon
+            this.hdrOnImage = LoadWindowsIconAsBitmap("wscui.cpl", 5005, Dpi(24), Dpi(24)); // Light bulb
+            this.hdrOffImage = MakeDimmedIcon(this.hdrOnImage);
+            this.btnToggleHDR.Image = this.hdrOffImage;
             this.btnToggleHDR.ImageAlign = System.Drawing.ContentAlignment.MiddleCenter;
             this.btnToggleHDR.Click += new System.EventHandler(this.BtnToggleHDR_Click);
             this.toolTip.SetToolTip(this.btnToggleHDR, "Toggle HDR");
@@ -1172,6 +1369,8 @@ Steam Support Center
             this.toolTip.AutoPopDelay = 5000;
             this.toolTip.InitialDelay = 500;
             this.toolTip.ReshowDelay = 100;
+            // The .NET Framework default font, set here because modern .NET defaults to a larger one
+            this.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F);
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(284, 191);
@@ -1185,7 +1384,6 @@ Steam Support Center
             this.ShowIcon = false;
             this.ShowInTaskbar = true;
             this.Name = "Form1";
-            this.Opacity = 0.50;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             this.Text = "Game Mode";
             this.ResumeLayout(false);
@@ -1193,9 +1391,9 @@ Steam Support Center
 
         #endregion
 
-        private System.Windows.Forms.Button btnGameMode;
-        private System.Windows.Forms.Button btnDesktopMode;
-        private System.Windows.Forms.Button btnToggleHDR;
+        private RoundButton btnGameMode;
+        private RoundButton btnDesktopMode;
+        private RoundButton btnToggleHDR;
         private System.Windows.Forms.Button btnSettings;
         private System.Windows.Forms.ToolTip toolTip;
 
@@ -1352,65 +1550,191 @@ Steam Support Center
             }
         }
 
-        private System.Drawing.Bitmap LoadSystemIconAsBitmap(string filePath, int iconIndex, int targetWidth, int targetHeight)
+        // Dim gray copy of an icon, used for the "off" light bulb
+        private static System.Drawing.Bitmap MakeDimmedIcon(System.Drawing.Bitmap source)
         {
-            try
+            if (source == null)
+                return null;
+
+            var gray = new System.Drawing.Imaging.ColorMatrix(new float[][]
             {
-                IntPtr[] hIcon = new IntPtr[1];
-                uint result = ExtractIconEx(filePath, iconIndex, hIcon, null, 1);
-                if (result == 0 || hIcon[0] == IntPtr.Zero)
-                {
-                    System.Diagnostics.Debug.WriteLine("Error: Failed to extract icon index " + iconIndex + " from '" + filePath + "'.");
-                    return null;
-                }
+                new float[] { 0.18f, 0.18f, 0.18f, 0, 0 },
+                new float[] { 0.35f, 0.35f, 0.35f, 0, 0 },
+                new float[] { 0.07f, 0.07f, 0.07f, 0, 0 },
+                new float[] { 0, 0, 0, 1, 0 },
+                new float[] { 0, 0, 0, 0, 1 }
+            });
 
-                try
-                {
-                    using (var icon = System.Drawing.Icon.FromHandle(hIcon[0]))
-                    {
-                        using (var originalBitmap = icon.ToBitmap())
-                        {
-                            // Calculate scaling to fit within target dimensions while preserving aspect ratio
-                            float aspectRatio = (float)originalBitmap.Width / originalBitmap.Height;
-                            int newWidth, newHeight;
-                            if (aspectRatio > (float)targetWidth / targetHeight)
-                            {
-                                newWidth = targetWidth;
-                                newHeight = (int)(targetWidth / aspectRatio);
-                            }
-                            else
-                            {
-                                newHeight = targetHeight;
-                                newWidth = (int)(targetHeight * aspectRatio);
-                            }
+            var dimmed = new System.Drawing.Bitmap(source.Width, source.Height);
+            using (var graphics = System.Drawing.Graphics.FromImage(dimmed))
+            using (var attributes = new System.Drawing.Imaging.ImageAttributes())
+            {
+                attributes.SetColorMatrix(gray);
+                graphics.DrawImage(source, new System.Drawing.Rectangle(0, 0, source.Width, source.Height),
+                    0, 0, source.Width, source.Height, System.Drawing.GraphicsUnit.Pixel, attributes);
+            }
+            return dimmed;
+        }
+    }
 
-                            var scaledBitmap = new System.Drawing.Bitmap(newWidth, newHeight);
-                            using (var graphics = System.Drawing.Graphics.FromImage(scaledBitmap))
-                            {
-                                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                                graphics.DrawImage(originalBitmap, 0, 0, newWidth, newHeight);
-                            }
-                            return scaledBitmap;
-                        }
-                    }
-                }
-                finally
+    // Button with rounded corners, drawn here because Windows Forms buttons are always square
+    internal sealed class RoundButton : Button
+    {
+        public int CornerRadius = 8;
+        public System.Drawing.Color BorderColor;
+        public System.Drawing.Color HoverColor;
+        public System.Drawing.Color PressedColor;
+
+        private bool hovered;
+        private bool pressed;
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            pressed = e.Button == MouseButtons.Left;
+            Invalidate();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            pressed = false;
+            Invalidate();
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            pressed = false;
+            Invalidate();
+            base.OnMouseCaptureChanged(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            System.Drawing.Graphics g = e.Graphics;
+            System.Drawing.Color fill = pressed ? PressedColor : hovered ? HoverColor : BackColor;
+            RoundedShape.Draw(g, this, CornerRadius, fill, BorderColor);
+
+            if (Image != null)
+                g.DrawImage(Image, (Width - Image.Width) / 2, (Height - Image.Height) / 2, Image.Width, Image.Height);
+
+            if (!string.IsNullOrEmpty(Text))
+                TextRenderer.DrawText(g, Text, Font, ClientRectangle, ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+            // Keyboard focus outline
+            if (Focused && ShowFocusCues)
+            {
+                using (var path = RoundedShape.CreatePath(this, 3, Math.Max(1, CornerRadius - 3)))
+                using (var pen = new System.Drawing.Pen(ForeColor))
                 {
-                    // Always destroy the icon handle to prevent resource leaks, even if drawing fails
-                    DestroyIcon(hIcon[0]);
+                    g.DrawPath(pen, path);
                 }
             }
-            catch (Exception ex)
+        }
+    }
+
+    // Panel with a rounded border, used around the game list
+    internal sealed class RoundPanel : Panel
+    {
+        public int CornerRadius = 8;
+        public System.Drawing.Color BorderColor;
+
+        public RoundPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            RoundedShape.Draw(e.Graphics, this, CornerRadius, BackColor, BorderColor);
+        }
+    }
+
+    // List that shows the selected game in the accent color instead of highlighting the row
+    internal sealed class GameList : ListBox
+    {
+        public System.Drawing.Color SelectedColor;
+
+        private const TextFormatFlags TextFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+
+        public GameList()
+        {
+            DrawMode = DrawMode.OwnerDrawFixed;
+        }
+
+        // Width needed to show every title in full, with room for the scroll bar
+        public int GetFullWidth()
+        {
+            int width = 0;
+            foreach (object item in Items)
             {
-                System.Diagnostics.Debug.WriteLine("Error loading system icon: " + ex.Message);
-                return null;
+                var size = TextRenderer.MeasureText(GetItemText(item), Font, new System.Drawing.Size(int.MaxValue, int.MaxValue), TextFlags);
+                width = Math.Max(width, size.Width);
+            }
+            return width + SystemInformation.VerticalScrollBarWidth;
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0)
+                return;
+
+            using (var brush = new System.Drawing.SolidBrush(BackColor))
+            {
+                e.Graphics.FillRectangle(brush, e.Bounds);
+            }
+
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+            TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, e.Bounds, selected ? SelectedColor : ForeColor, TextFlags);
+        }
+    }
+
+    internal static class RoundedShape
+    {
+        // Fill a control with a rounded, bordered box; the corners outside it match the parent
+        public static void Draw(System.Drawing.Graphics g, Control control, int radius, System.Drawing.Color fill, System.Drawing.Color border)
+        {
+            g.Clear(control.Parent != null ? control.Parent.BackColor : control.BackColor);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            using (var path = CreatePath(control, 0, radius))
+            using (var brush = new System.Drawing.SolidBrush(fill))
+            using (var pen = new System.Drawing.Pen(border))
+            {
+                g.FillPath(brush, path);
+                g.DrawPath(pen, path);
             }
         }
 
-        [System.Runtime.InteropServices.DllImport("shell32.dll")]
-        private static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+        public static System.Drawing.Drawing2D.GraphicsPath CreatePath(Control control, int inset, int radius)
+        {
+            int size = radius * 2;
+            int right = control.Width - 1 - inset;
+            int bottom = control.Height - 1 - inset;
 
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern bool DestroyIcon(IntPtr hIcon);
+            var path = new System.Drawing.Drawing2D.GraphicsPath();
+            path.AddArc(inset, inset, size, size, 180, 90);
+            path.AddArc(right - size, inset, size, size, 270, 90);
+            path.AddArc(right - size, bottom - size, size, size, 0, 90);
+            path.AddArc(inset, bottom - size, size, size, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
     }
 }

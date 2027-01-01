@@ -17,7 +17,7 @@ A small Windows app that switches my PC into "Game Mode" before playing a game, 
 
 The game launcher lists the shortcuts found in the Steam, Games, and Call of Duty Start Menu folders. Pick one and click OK to start it.
 
-The main window also has a small button to toggle HDR by itself, and one to open the settings.
+The main window also has a small light bulb button to toggle HDR by itself, lit when HDR is on, and one to open the settings. The app follows the Windows light or dark mode setting.
 
 ## Settings
 
